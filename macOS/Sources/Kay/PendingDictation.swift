@@ -71,7 +71,10 @@ final class PendingDictation {
         let dir = recentDirectory
         do {
             let samples = try Data(contentsOf: pcm)
-            guard !samples.isEmpty else { return }
+            guard !samples.isEmpty else {
+                try FileManager.default.removeItem(at: pcm)
+                return
+            }
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let wav = dir.appendingPathComponent("\(id.uuidString).wav")
             try (wavHeader(bytes: samples.count) + samples).write(to: wav, options: .atomic)
