@@ -17,6 +17,8 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var heard: String? = nil
     /// How long correction took, when it ran; part of `latencyMs`.
     var correctionMs: Int? = nil
+    /// The timestamp in the Mac's pending PCM filename, so a failed WAV save can resume without recognizing it again.
+    var audioStartMillis: Int64? = nil
 
     /// Characters that were actually spoken: no spaces or punctuation.
     var spokenCharacters: Int {

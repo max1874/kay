@@ -233,19 +233,19 @@ final class AppModel: ObservableObject {
     func delete(_ entry: HistoryEntry) {
         history.removeAll { $0.id == entry.id }
         HistoryStore.save(history)
-        PendingDictation.forget(entry.id)
+        PendingDictation.forget(entry)
     }
 
     func clearHistory() {
+        PendingDictation.forgetAll(history)
         history = []
         HistoryStore.save(history)
-        PendingDictation.forgetAll()
     }
 
     private func record(_ entry: HistoryEntry) {
         // By date: a recovered dictation (see recoverLeftovers) is older than the ones after it.
         history.insert(entry, at: history.firstIndex { $0.date < entry.date } ?? history.count)
-        if history.count > HistoryStore.limit { history.removeLast(history.count - HistoryStore.limit) }
+        while history.count > HistoryStore.limit { PendingDictation.forget(history.removeLast()) }
         HistoryStore.save(history)
     }
 
@@ -402,7 +402,7 @@ final class AppModel: ObservableObject {
             }
             let entry = HistoryEntry(date: Date(), text: text, audioSeconds: audioSeconds, latencyMs: ms,
                                      engine: engine.rawValue, microphone: microphone, heard: heard,
-                                     correctionMs: correctionMs)
+                                     correctionMs: correctionMs, audioStartMillis: pending?.startMillis)
             record(entry)
             recorded = entry.id
             if AXIsProcessTrusted() {
@@ -420,7 +420,7 @@ final class AppModel: ObservableObject {
                 speech.markFailed(message, provider: engine)
             }
             let entry = HistoryEntry(date: Date(), text: "", audioSeconds: audioSeconds, latencyMs: nil, error: message,
-                                     engine: engine.rawValue, microphone: microphone)
+                                     engine: engine.rawValue, microphone: microphone, audioStartMillis: pending?.startMillis)
             record(entry)
             recorded = entry.id
             hud.flash(message, symbol: "exclamationmark.triangle.fill", seconds: 4)
@@ -443,15 +443,24 @@ final class AppModel: ObservableObject {
 
     /// See `PendingDictation`. Oldest first, one at a time, into history without pasting.
     private func recoverLeftovers() {
+        let pending = PendingDictation.recoverPendingAudio(history: history)
         guard speech.hasKey else { return }
-        recover(PendingDictation.leftovers()[...])
+        recover(pending[...])
     }
 
-    private func recover(_ leftovers: ArraySlice<(url: URL, started: Date)>) {
+    private func recover(_ leftovers: ArraySlice<(url: URL, millis: Int64)>) {
         guard let first = leftovers.first else { return }
-        let (url, started) = (first.url, first.started)
+        let (url, millis) = first
         let next = leftovers.dropFirst()
-        guard let pcm = try? Data(contentsOf: url), !pcm.isEmpty else {
+        let pcm: Data
+        do {
+            pcm = try Data(contentsOf: url)
+        } catch {
+            log.error("unfinished dictation unreadable: \(error.localizedDescription)")
+            recover(next)
+            return
+        }
+        guard !pcm.isEmpty else {
             try? FileManager.default.removeItem(at: url)
             recover(next)
             return
@@ -474,14 +483,16 @@ final class AppModel: ObservableObject {
                     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                     log.notice("recovered an unfinished dictation of \(seconds) s: \(text.count) chars")
                     if !text.isEmpty {
-                        let entry = HistoryEntry(date: started, text: text, audioSeconds: seconds, latencyMs: nil,
-                                                 engine: engine.rawValue)
+                        let entry = HistoryEntry(date: Date(timeIntervalSince1970: Double(millis) / 1000),
+                                                 text: text, audioSeconds: seconds, latencyMs: nil,
+                                                 engine: engine.rawValue, audioStartMillis: millis)
                         self.record(entry)
                         PendingDictation.keep(url, as: entry.id)
                         self.hud.flash(String(localized: "Recovered a dictation Kay didn't finish. It's in History."),
                                        symbol: "arrow.uturn.backward.circle", seconds: 3)
+                    } else {
+                        try? FileManager.default.removeItem(at: url)
                     }
-                    try? FileManager.default.removeItem(at: url)
                 case .failure(let error):
                     // Kept for the next launch: no network yet at login is the usual reason.
                     log.error("unfinished dictation not recovered yet: \(error.localizedDescription)")
