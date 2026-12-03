@@ -121,6 +121,7 @@
   "Shortcut": "快捷键",
   "Show in Clipboard History": "出现在剪贴板历史中",
   "Show in Explorer": "在资源管理器中显示",
+  "Show More ({})": "显示更多（剩余 {} 条）",
   "Show in Notification Area": "在通知区域显示",
   "Speak while you hold it. Let go, and the text appears where your cursor is, in any app.": "按住时说话，松开后文字会出现在光标处，任何 app 里都可以。",
   "Speech Service": "语音服务",

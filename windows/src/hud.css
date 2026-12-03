@@ -30,7 +30,7 @@ body { display: flex; align-items: flex-end; justify-content: center; padding-bo
 .capsule.visible { opacity: 1; transition-duration: 0.12s; }
 
 .bars { display: flex; align-items: center; justify-content: flex-end; gap: 2.5px; width: 77px; height: 18px; }
-.bars span { width: 3px; border-radius: 1.5px; background: currentColor; transition: height 0.08s linear; }
+.bars span { width: 3px; height: 18px; border-radius: 1.5px; background: currentColor; transform-origin: center; transition: transform 0.08s linear; will-change: transform; }
 
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--secondary); border-right-color: transparent; animation: turn 0.8s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }

@@ -6,7 +6,7 @@
   import Dictations from './Dictations.svelte';
   import General from './General.svelte';
   import Icon, { type IconName } from './Icon.svelte';
-  import { reportError, t, type Pane } from './kay.svelte';
+  import { call, reportError, t, type Pane } from './kay.svelte';
   import Speech from './Speech.svelte';
 
   const panes: { id: Pane; title: string; icon: IconName; tint: string }[] = [
@@ -30,15 +30,20 @@
     if (next !== 'dictations') localStorage.setItem('settingsPane', next);
   }
 
+  function openPane(payload: string) {
+    if (payload === 'updates') {
+      go('general');
+      updateRequests++;
+    } else {
+      go(validPane(localStorage.getItem('settingsPane'), 'general'));
+    }
+  }
+
   onMount(() => {
-    const stop = listen<string>('pane', ({ payload }) => {
-      if (payload === 'updates') {
-        go('general');
-        updateRequests++;
-      } else {
-        go(validPane(localStorage.getItem('settingsPane'), 'general'));
-      }
-    });
+    void call<string | null>('take_pending_pane')
+      .then((pending) => pending && openPane(pending))
+      .catch(reportError);
+    const stop = listen<string>('pane', ({ payload }) => openPane(payload));
     stop.catch(reportError);
     return () => void stop.then((unlisten) => unlisten()).catch(() => {});
   });

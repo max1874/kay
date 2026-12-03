@@ -187,25 +187,50 @@ struct Place<'a> {
 
 /// Each place `a` and `b` differ outside their longest common subsequence: the tokens removed from `a` there, the
 /// tokens added in `b`, and whether it comes before the first common token or after the last.
+/// Common prefix and suffix are trimmed before running DP on a flat table so typical single-word corrections touch
+/// only a handful of cells.
 fn differences<'a>(a: &'a [String], b: &'a [String]) -> Vec<Place<'a>> {
-    let mut lcs = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    let prefix = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    let mut suffix = 0;
+    while a.len() - suffix > prefix
+        && b.len() - suffix > prefix
+        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let a = &a[prefix..a.len() - suffix];
+    let b = &b[prefix..b.len() - suffix];
+    if a.is_empty() && b.is_empty() {
+        return Vec::new();
+    }
+    let cols = b.len() + 1;
+    let mut lcs = vec![0usize; (a.len() + 1) * cols];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {
-            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+            lcs[i * cols + j] = if a[i] == b[j] {
+                lcs[(i + 1) * cols + j + 1] + 1
+            } else {
+                lcs[(i + 1) * cols + j].max(lcs[i * cols + j + 1])
+            };
         }
     }
     let mut places = Vec::new();
     let (mut removed, mut added) = (Vec::new(), Vec::new());
-    let (mut i, mut j, mut at_start) = (0, 0, true);
+    let (mut i, mut j, mut at_start) = (0, 0, prefix == 0);
     while i < a.len() && j < b.len() {
         if a[i] == b[j] {
             if !removed.is_empty() || !added.is_empty() {
-                places.push(Place { removed: std::mem::take(&mut removed), added: std::mem::take(&mut added), at_start, at_end: false });
+                places.push(Place {
+                    removed: std::mem::take(&mut removed),
+                    added: std::mem::take(&mut added),
+                    at_start,
+                    at_end: false,
+                });
             }
             at_start = false;
             i += 1;
             j += 1;
-        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+        } else if lcs[(i + 1) * cols + j] >= lcs[i * cols + j + 1] {
             removed.push(a[i].as_str());
             i += 1;
         } else {
@@ -216,7 +241,7 @@ fn differences<'a>(a: &'a [String], b: &'a [String]) -> Vec<Place<'a>> {
     removed.extend(a[i..].iter().map(String::as_str));
     added.extend(b[j..].iter().map(String::as_str));
     if !removed.is_empty() || !added.is_empty() {
-        places.push(Place { removed, added, at_start, at_end: true });
+        places.push(Place { removed, added, at_start, at_end: suffix == 0 });
     }
     places
 }

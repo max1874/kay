@@ -1,7 +1,7 @@
 //! Every dictation, and the reason when one failed, in `%APPDATA%\Kay\history.json` (the last 1000), with the
 //! Mac's fields.
 
-use std::fs;
+use std::{fs, sync::Mutex};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -59,8 +59,12 @@ pub fn load() -> Vec<Entry> {
     fs::read(path()).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
 }
 
+/// Serializes disk writes so background saves never race on the temporary file.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 /// Written to a temporary file first, so a crash mid-write never leaves half a history.
 pub fn save(entries: &[Entry]) {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _ = fs::create_dir_all(crate::files::data());
     let Ok(data) = serde_json::to_vec(&entries[..entries.len().min(LIMIT)]) else { return };
     let temporary = path().with_extension("json.tmp");

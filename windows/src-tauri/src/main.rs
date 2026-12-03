@@ -30,7 +30,7 @@ mod vocabulary;
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
 
 /// Passed when Windows starts Kay at login: it starts in the background, whatever the window setting says.
 const BACKGROUND: &str = "--background";
@@ -65,6 +65,7 @@ fn main() {
             commands::reveal,
             commands::check_for_updates,
             commands::hud_mode,
+            commands::take_pending_pane,
             commands::log_frontend_error,
             commands::quit,
         ])
@@ -87,13 +88,9 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     app.manage(kay.clone());
     let settings = kay.settings.lock().unwrap().clone();
 
-    // Build windows only after `Kay` is managed: on Windows, creating a second WebView2 pumps the message loop
-    // while the first page is already loading and invoking `snapshot` / `history`.
-    for config in &app.config().app.windows {
-        let window = WebviewWindowBuilder::from_config(app, config)?.build()?;
-        if config.label == "hud" {
-            kay.hud.attach(&window);
-        }
+    // Only build the main window when shown at launch: background launches skip creating its WebView2 until opened.
+    if settings.window_at_launch && !std::env::args().any(|a| a == BACKGROUND) {
+        tray::show_window(app, None);
     }
 
     if let Err(e) = tray::create(app, settings.tray_icon) {
@@ -104,6 +101,13 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     });
     tauri::async_runtime::spawn(dictation::run(kay.clone(), receiver));
 
+    // Warm the HUD WebView2 after startup so it never delays the main window's first paint, yet is ready before a press.
+    let hud_kay = kay.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        hud_kay.hud.warm();
+    });
+
     // Checked now, not during the first dictation.
     let provider = settings.speech.provider;
     if kay.speech.lock().unwrap().key(provider).value.is_some() {
@@ -113,8 +117,5 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     tauri::async_runtime::spawn(dictation::recover(kay.clone()));
     updater::start(kay);
 
-    if settings.window_at_launch && !std::env::args().any(|a| a == BACKGROUND) {
-        tray::show_window(app, None);
-    }
     Ok(())
 }

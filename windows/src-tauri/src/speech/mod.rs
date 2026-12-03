@@ -3,11 +3,19 @@
 pub mod doubao;
 pub mod qwen;
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{env, fmt, io, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, oneshot};
-use tokio_tungstenite::tungstenite;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    sync::{mpsc, oneshot},
+};
+use tokio_tungstenite::{
+    client_async_tls,
+    tungstenite::{self, handshake::client::Request},
+    MaybeTlsStream, WebSocketStream,
+};
 
 use crate::{
     credentials::Account,
@@ -54,6 +62,148 @@ fn refused(error: &tungstenite::Error) -> Option<u16> {
         tungstenite::Error::Http(response) => Some(response.status().as_u16()),
         _ => None,
     }
+}
+
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connects a WebSocket with TCP_NODELAY and Windows system HTTP proxy / HTTPS_PROXY tunneling.
+pub async fn connect(request: Request) -> Result<Socket, tungstenite::Error> {
+    let (host, port) = {
+        let uri = request.uri();
+        let host = uri
+            .host()
+            .ok_or_else(|| tungstenite::Error::Io(io::Error::new(io::ErrorKind::InvalidInput, "missing host")))?
+            .to_string();
+        let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("ws") { 80 } else { 443 });
+        (host, port)
+    };
+    let stream = match system_http_proxy(&host) {
+        Some(proxy) => tunnel_connect(&proxy, &host, port).await.map_err(tungstenite::Error::Io)?,
+        None => TcpStream::connect((host.as_str(), port)).await.map_err(tungstenite::Error::Io)?,
+    };
+    let _ = stream.set_nodelay(true);
+    let (socket, _) = client_async_tls(request, stream).await?;
+    Ok(socket)
+}
+
+async fn tunnel_connect(proxy: &str, host: &str, port: u16) -> io::Result<TcpStream> {
+    let mut stream = TcpStream::connect(proxy).await?;
+    let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\nProxy-Connection: Keep-Alive\r\n\r\n");
+    stream.write_all(req.as_bytes()).await?;
+    let mut buf = Vec::with_capacity(256);
+    let mut byte = [0u8; 1];
+    while !buf.ends_with(b"\r\n\r\n") {
+        if buf.len() >= 8192 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "proxy response too large"));
+        }
+        if stream.read(&mut byte).await? == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "proxy closed connection"));
+        }
+        buf.push(byte[0]);
+    }
+    let status_line = std::str::from_utf8(&buf).unwrap_or("").lines().next().unwrap_or("");
+    let ok = status_line.split_whitespace().nth(1).is_some_and(|code| code == "200");
+    if !ok {
+        return Err(io::Error::new(io::ErrorKind::Other, format!("proxy CONNECT rejected: {status_line}")));
+    }
+    Ok(stream)
+}
+
+fn system_http_proxy(host: &str) -> Option<String> {
+    if let Some(proxy) = env_proxy(host) {
+        return Some(proxy);
+    }
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+        .ok()?;
+    if key.get_value::<u32, _>("ProxyEnable").unwrap_or(0) == 0 {
+        return None;
+    }
+    if let Ok(bypass) = key.get_value::<String, _>("ProxyOverride") {
+        if bypass.split(';').any(|p| host_matches(p.trim(), host)) {
+            return None;
+        }
+    }
+    let raw: String = key.get_value("ProxyServer").ok()?;
+    parse_win_proxy(&raw)
+}
+
+fn env_proxy(host: &str) -> Option<String> {
+    for name in ["NO_PROXY", "no_proxy"] {
+        if let Ok(bypass) = env::var(name) {
+            if bypass.split(',').any(|p| host_matches(p.trim(), host)) {
+                return None;
+            }
+        }
+    }
+    for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        if let Ok(val) = env::var(name) {
+            if let Some(addr) = normalize_http_proxy(&val) {
+                return Some(addr);
+            }
+        }
+    }
+    None
+}
+
+fn parse_win_proxy(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if !raw.contains('=') {
+        return normalize_http_proxy(raw);
+    }
+    let mut http = None;
+    for entry in raw.split(';') {
+        if let Some((scheme, addr)) = entry.split_once('=') {
+            let s = scheme.trim().to_ascii_lowercase();
+            if s == "https" {
+                if let Some(p) = normalize_http_proxy(addr) {
+                    return Some(p);
+                }
+            } else if s == "http" && http.is_none() {
+                http = normalize_http_proxy(addr);
+            }
+        }
+    }
+    http
+}
+
+fn normalize_http_proxy(raw: &str) -> Option<String> {
+    let s = raw.trim().trim_end_matches('/');
+    let rest = if let Some(r) = s.strip_prefix("http://") {
+        r
+    } else if s.contains("://") {
+        return None;
+    } else {
+        s
+    };
+    if rest.is_empty() || rest.contains('@') {
+        return None;
+    }
+    Some(if rest.contains(':') { rest.to_string() } else { format!("{rest}:80") })
+}
+
+fn host_matches(pattern: &str, host: &str) -> bool {
+    if pattern.is_empty() {
+        return false;
+    }
+    if pattern == "*" {
+        return true;
+    }
+    if pattern.eq_ignore_ascii_case("<local>") {
+        return !host.contains('.');
+    }
+    let (p, h) = (pattern.to_ascii_lowercase(), host.to_ascii_lowercase());
+    if let Some(suffix) = p.strip_prefix("*.") {
+        return h == suffix || h.ends_with(&format!(".{suffix}"));
+    }
+    if let Some(suffix) = p.strip_prefix('.') {
+        return h == suffix || h.ends_with(&p);
+    }
+    h == p
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

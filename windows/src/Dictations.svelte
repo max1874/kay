@@ -8,32 +8,80 @@
     type Entry, type Pane, type Provider,
   } from './kay.svelte';
 
+  const PAGE_SIZE = 80;
   let { go }: { go: (pane: Pane) => void } = $props();
   let query = $state('');
   let copied = $state<string | null>(null);
+  let limit = $state(PAGE_SIZE);
 
   const s = $derived(kay.snapshot);
   const current = $derived(providerState(s.provider));
   const searching = $derived(query.trim() !== '');
   const locale = $derived(s.chinese ? 'zh-CN' : 'en');
 
-  const sections = $derived.by(() => {
+  // Reusing Intl.DateTimeFormat avoids rebuilding formatters per history item.
+  const timeFmt = $derived(new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }));
+  const dayFmt = $derived(new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'long', day: 'numeric' }));
+  const dayYearFmt = $derived(
+    new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+  );
+
+  $effect(() => {
+    void query;
+    limit = PAGE_SIZE;
+  });
+
+  const matched = $derived.by(() => {
     const q = query.trim().toLocaleLowerCase();
+    return q ? kay.history.filter((e) => e.text.toLocaleLowerCase().includes(q)) : kay.history;
+  });
+
+  const dayKey = (date: Date) => date.getFullYear() * 10000 + date.getMonth() * 100 + date.getDate();
+
+  const sections = $derived.by(() => {
+    const now = new Date();
+    const todayKey = dayKey(now);
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayKey = dayKey(yesterday);
+    const currentYear = now.getFullYear();
+    const titleCache = new Map<number, string>();
     const days = new Map<string, Entry[]>();
-    for (const entry of kay.history) {
-      if (q && !entry.text.toLocaleLowerCase().includes(q)) continue;
-      const day = dayTitle(new Date(entry.date));
-      if (!days.has(day)) days.set(day, []);
-      days.get(day)!.push(entry);
+    const slice = matched.slice(0, limit);
+    for (const entry of slice) {
+      const date = new Date(entry.date);
+      const key = dayKey(date);
+      let day = titleCache.get(key);
+      if (day === undefined) {
+        day =
+          key === todayKey ? t('Today')
+            : key === yesterdayKey ? t('Yesterday')
+            : date.getFullYear() === currentYear ? dayFmt.format(date)
+            : dayYearFmt.format(date);
+        titleCache.set(key, day);
+      }
+      let bucket = days.get(day);
+      if (!bucket) {
+        bucket = [];
+        days.set(day, bucket);
+      }
+      bucket.push(entry);
     }
     return [...days];
   });
 
-  const today = () => new Date().toDateString();
-  const stats = $derived({
-    today: kay.history.filter((e) => !e.error && new Date(e.date).toDateString() === today()).length,
-    characters: kay.history.reduce((sum, e) => sum + e.text.replace(/[\s\p{P}]/gu, '').length, 0),
-    audio: kay.history.reduce((sum, e) => sum + e.audioSeconds, 0),
+  const remaining = $derived(Math.max(0, matched.length - limit));
+
+  const stats = $derived.by(() => {
+    const todayKey = dayKey(new Date());
+    let todayCount = 0;
+    let characters = 0;
+    let audio = 0;
+    for (const e of kay.history) {
+      if (!e.error && dayKey(new Date(e.date)) === todayKey) todayCount++;
+      characters += e.text.replace(/[\s\p{P}]/gu, '').length;
+      audio += e.audioSeconds;
+    }
+    return { today: todayCount, characters, audio };
   });
 
   const headline = $derived(
@@ -50,16 +98,7 @@
     return (mask & (mask - 1)) === 0 && parts.length === 2 ? { key: parts[1], side: parts[0] } : { key: name, side: '' };
   });
 
-  function dayTitle(date: Date): string {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    if (date.toDateString() === today()) return t('Today');
-    if (date.toDateString() === yesterday.toDateString()) return t('Yesterday');
-    const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
-    return date.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric', year });
-  }
-
-  const time = (iso: string) => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  const time = (iso: string) => timeFmt.format(new Date(iso));
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 
   function duration(seconds: number): string {
@@ -178,5 +217,8 @@
         </div>
       {/each}
     {/each}
+    {#if remaining > 0}
+      <button class="more" onclick={() => (limit += PAGE_SIZE)}>{t('Show More ({})', remaining)}</button>
+    {/if}
   {/if}
 </div>
