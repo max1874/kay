@@ -111,16 +111,9 @@ async fn begin(kay: &Arc<Kay>, id: u64) -> Option<Dictation> {
     let pressed = Instant::now();
     let pending = Pending::new();
     let chosen = kay.settings.lock().unwrap().microphone.clone();
-    let microphones = tauri::async_runtime::spawn_blocking(move || {
-        // The chosen microphone when it is connected, else the system default; then the default if the chosen one
-        // doesn't start.
-        let default = audio::default_microphone();
-        let mut list: Vec<audio::Device> = audio::microphones().into_iter().filter(|d| d.id == chosen).collect();
-        list.extend(default.filter(|d| d.id != chosen));
-        list
-    })
-    .await
-    .unwrap_or_default();
+    let microphones = tauri::async_runtime::spawn_blocking(move || audio::candidates(&chosen))
+        .await
+        .unwrap_or_default();
     log::notice(format!(
         "key down ({}); microphones to try: {}",
         provider.id(),
@@ -131,9 +124,9 @@ async fn begin(kay: &Arc<Kay>, id: u64) -> Option<Dictation> {
     for microphone in microphones {
         let (audio, keep, levels) = (session.audio(), pending.clone(), kay.clone());
         let device = microphone.id.clone();
+        let timeout = if microphone.headset { HEADSET_TIMEOUT } else { MICROPHONE_TIMEOUT };
         let started = Instant::now();
         let capture = tauri::async_runtime::spawn_blocking(move || {
-            let timeout = if audio::is_headset(&device) { HEADSET_TIMEOUT } else { MICROPHONE_TIMEOUT };
             Capture::start(
                 &device,
                 timeout,
@@ -257,11 +250,15 @@ async fn deliver(kay: &Arc<Kay>, dictation: Dictation, landing: Landing) {
                 kay.speech.lock().unwrap().key_mut(provider).mark_failed(error.message.clone());
             }
             entry.error = Some(error.message.clone());
-            kay.record(entry.clone());
-            // Only after the outcome is recorded: a crash before that leaves the audio to recover.
-            if let Some(pending) = pending {
-                pending.keep(entry.id);
-            }
+            let entry_id = entry.id;
+            let snapshot = kay.insert_history(entry);
+            // Save history first, then move pending PCM to recent WAV off the dictation path.
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::history::save(&snapshot);
+                if let Some(pending) = pending {
+                    pending.keep(entry_id);
+                }
+            });
             kay.set_state(State::Idle);
             return kay.hud.flash(error.message, "warning", 4.0);
         }
@@ -270,10 +267,16 @@ async fn deliver(kay: &Arc<Kay>, dictation: Dictation, landing: Landing) {
     entry.latency_ms = Some(ms);
     entry.heard = landing.heard;
     entry.correction_ms = landing.correction_ms;
-    kay.record(entry.clone());
-    if let Some(pending) = pending {
-        pending.keep(entry.id);
-    }
+    let entry_id = entry.id;
+    let snapshot = kay.insert_history(entry);
+    // Persist history.json and archive the WAV in parallel with pasting so disk I/O never delays Ctrl+V.
+    // The pending PCM is deleted only after history.json is written, preserving crash recovery.
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::history::save(&snapshot);
+        if let Some(pending) = pending {
+            pending.keep(entry_id);
+        }
+    });
     kay.hud.hide();
     let in_history = kay.settings.lock().unwrap().show_in_clipboard_history;
     // Idle only once Ctrl+V is out: a quit waits for that.
@@ -323,8 +326,13 @@ pub async fn recover(kay: Arc<Kay>) {
                 }
                 let mut entry = Entry::new(started, provider.id(), seconds);
                 entry.text = text;
-                kay.record(entry.clone());
-                pending::keep(&path, entry.id);
+                let entry_id = entry.id;
+                let snapshot = kay.insert_history(entry);
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    crate::history::save(&snapshot);
+                    pending::keep(&path, entry_id);
+                })
+                .await;
                 kay.hud.flash(t("Recovered a dictation Kay didn't finish. It's in History."), "recover", 3.0);
             }
             // Kept for the next launch: no network yet at login is the usual reason.

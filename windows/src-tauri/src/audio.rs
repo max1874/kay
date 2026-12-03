@@ -43,6 +43,13 @@ pub struct Device {
     pub name: String,
 }
 
+/// A candidate microphone to try when a dictation starts, with its headset flag read in the same COM pass.
+pub struct Candidate {
+    pub id: String,
+    pub name: String,
+    pub headset: bool,
+}
+
 /// COM for the calling thread; every thread that calls in here is Kay's own, and none of them has a UI.
 pub fn com() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -93,13 +100,30 @@ pub fn microphone_allowed() -> bool {
         || denied(HKEY_CURRENT_USER, &non_packaged))
 }
 
-/// A headset's microphone, Bluetooth ones especially, may first have to switch profiles: it gets longer to start.
-pub fn is_headset(id: &str) -> bool {
+/// Resolves the chosen microphone (if active) and the system default in a single COM pass, avoiding a full
+/// device enumeration on every key press.
+pub fn candidates(chosen: &str) -> Vec<Candidate> {
+    let Ok(enumerator) = enumerator() else { return vec![] };
+    let mut list = Vec::with_capacity(2);
     unsafe {
-        let Some(device) = enumerator().ok().and_then(|e| e.GetDevice(&HSTRING::from(id)).ok()) else { return false };
-        property(&device, &PKEY_AudioEndpoint_FormFactor, |v| PropVariantToUInt32(v).ok())
-            .is_some_and(|form| form == Headset.0 as u32 || form == Handset.0 as u32)
+        if !chosen.is_empty() {
+            if let Ok(device) = enumerator.GetDevice(&HSTRING::from(chosen)) {
+                if device.GetState().is_ok_and(|s| s == DEVICE_STATE_ACTIVE) {
+                    if let Some(candidate) = describe_candidate(&device) {
+                        list.push(candidate);
+                    }
+                }
+            }
+        }
+        if let Ok(default) = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) {
+            if let Some(candidate) = describe_candidate(&default) {
+                if !list.iter().any(|c| c.id == candidate.id) {
+                    list.push(candidate);
+                }
+            }
+        }
     }
+    list
 }
 
 unsafe fn describe(device: &IMMDevice) -> Option<Device> {
@@ -109,12 +133,34 @@ unsafe fn describe(device: &IMMDevice) -> Option<Device> {
     Some(Device { id, name })
 }
 
+unsafe fn describe_candidate(device: &IMMDevice) -> Option<Candidate> {
+    let id = owned(device.GetId().ok()?)?;
+    let store = device.OpenPropertyStore(STGM_READ).ok();
+    let name = store
+        .as_ref()
+        .and_then(|s| read_property(s, &PKEY_Device_FriendlyName, |v| PropVariantToStringAlloc(v).ok().and_then(|p| owned(p))))
+        .unwrap_or_else(|| id.clone());
+    let headset = store
+        .as_ref()
+        .and_then(|s| read_property(s, &PKEY_AudioEndpoint_FormFactor, |v| PropVariantToUInt32(v).ok()))
+        .is_some_and(|form| form == Headset.0 as u32 || form == Handset.0 as u32);
+    Some(Candidate { id, name, headset })
+}
+
 unsafe fn property<T>(
     device: &IMMDevice,
     key: &PROPERTYKEY,
     read: impl FnOnce(&windows::Win32::System::Com::StructuredStorage::PROPVARIANT) -> Option<T>,
 ) -> Option<T> {
     let store = device.OpenPropertyStore(STGM_READ).ok()?;
+    read_property(&store, key, read)
+}
+
+unsafe fn read_property<T>(
+    store: &windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore,
+    key: &PROPERTYKEY,
+    read: impl FnOnce(&windows::Win32::System::Com::StructuredStorage::PROPVARIANT) -> Option<T>,
+) -> Option<T> {
     let mut value = store.GetValue(key).ok()?;
     let result = read(&value);
     let _ = PropVariantClear(&mut value);
@@ -159,6 +205,7 @@ impl Capture {
                 };
                 let _ = started_tx.send(Ok(()));
                 let mut buffer = Vec::with_capacity(CHUNK_BYTES * 2);
+                let mut silence = Vec::<i16>::new();
                 let mut level = Level::default();
                 // Also when the caller gave up waiting, which set `stopped`: a start that went through after all is
                 // not the dictation's audio.
@@ -166,10 +213,16 @@ impl Capture {
                     if WaitForSingleObject(stream.event, 100) != WAIT_OBJECT_0 {
                         continue;
                     }
-                    stream.drain(|samples| {
+                    stream.drain(&mut silence, |samples| {
                         if let Some(value) = level.add(samples) {
                             on_level(value);
                         }
+                        #[cfg(target_endian = "little")]
+                        buffer.extend_from_slice(std::slice::from_raw_parts(
+                            samples.as_ptr() as *const u8,
+                            samples.len() * 2,
+                        ));
+                        #[cfg(not(target_endian = "little"))]
                         buffer.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
                         bytes.fetch_add(samples.len() * 2, Ordering::Relaxed);
                         while buffer.len() >= CHUNK_BYTES {
@@ -246,15 +299,19 @@ impl Stream {
         Ok(stream)
     }
 
-    /// Hands every packet waiting to `take`, silence as zeros.
-    unsafe fn drain(&self, mut take: impl FnMut(&[i16])) {
+    /// Hands every packet waiting to `take`, silence as zeros (reusing `silence` to avoid per-packet allocations).
+    unsafe fn drain(&self, silence: &mut Vec<i16>, mut take: impl FnMut(&[i16])) {
         while matches!(self.capture.GetNextPacketSize(), Ok(size) if size > 0) {
             let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
             if self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None).is_err() {
                 return;
             }
             if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                take(&vec![0; frames as usize]);
+                let count = frames as usize;
+                if silence.len() < count {
+                    silence.resize(count, 0);
+                }
+                take(&silence[..count]);
             } else {
                 take(std::slice::from_raw_parts(data as *const i16, frames as usize));
             }

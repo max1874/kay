@@ -32,7 +32,7 @@
 <div class="capsule" class:visible={mode.mode !== 'idle'}>
   {#if shown.mode === 'listening'}
     <div class="bars">
-      {#each levels as level, i (i)}<span style:height="{Math.max(3, level * 18)}px"></span>{/each}
+      {#each levels as level, i (i)}<span style:transform="scaleY({Math.max(0.16, level)})"></span>{/each}
     </div>
   {:else if shown.mode === 'recognizing'}
     <span class="spinner"></span>

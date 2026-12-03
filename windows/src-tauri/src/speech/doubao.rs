@@ -5,22 +5,16 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::{net::TcpStream, sync::mpsc::UnboundedReceiver, time::timeout};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{self, client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
-};
+use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, Message};
 
-use super::{refused, Input, KayError};
+use super::{connect, refused, Input, KayError, Socket};
 use crate::i18n::t;
 
 const URL: &str = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream";
 /// Sold two ways; both use the same endpoint. The id, and its title in Settings.
 pub const RESOURCES: [(&str, &str); 2] =
     [("volc.seedasr.sauc.duration", "Hourly"), ("volc.seedasr.sauc.concurrent", "Concurrent")];
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 fn message(status: Option<u16>, error: Option<&tungstenite::Error>) -> KayError {
     let message = match (status, error) {
@@ -50,8 +44,8 @@ async fn open(key: &str, resource: &str) -> Result<Socket, KayError> {
     headers.insert("X-Api-Key", key.parse().map_err(|_| message(Some(401), None))?);
     headers.insert("X-Api-Resource-Id", resource.parse().map_err(|_| message(Some(403), None))?);
     headers.insert("X-Api-Connect-Id", uuid::Uuid::new_v4().to_string().parse().expect("a UUID is a header value"));
-    let connected = timeout(Duration::from_secs(10), connect_async(request)).await;
-    let (socket, _) = connected.map_err(|_| message(None, None))?.map_err(socket_error)?;
+    let connected = timeout(Duration::from_secs(10), connect(request)).await;
+    let socket = connected.map_err(|_| message(None, None))?.map_err(socket_error)?;
     Ok(socket)
 }
 

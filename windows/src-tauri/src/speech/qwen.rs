@@ -5,21 +5,15 @@ use std::{collections::HashMap, time::Duration, time::Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::{net::TcpStream, sync::mpsc::UnboundedReceiver, time::timeout};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{self, client::IntoClientRequest, http::Uri, Message},
-    MaybeTlsStream, WebSocketStream,
-};
+use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest, http::Uri, Message};
 
-use super::{refused, Input, KayError};
+use super::{connect, refused, Input, KayError, Socket};
 use crate::i18n::t;
 
 pub const MODEL: &str = "qwen-audio-3.1-asr-flash-streaming";
 pub const DEFAULT_WORKSPACE_URL: &str = "https://dashscope.aliyuncs.com";
 const START: Duration = Duration::from_secs(15);
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The inference WebSocket of an official workspace URL, which is all a key is ever sent to.
 pub fn endpoint(value: &str) -> Option<String> {
@@ -84,7 +78,7 @@ async fn open(key: &str, workspace: &str, task: &str) -> Result<Socket, KayError
     let mut request = url.into_client_request().map_err(socket_error)?;
     let bearer = format!("Bearer {key}").parse().map_err(|_| connection(Some(401)))?;
     request.headers_mut().insert("Authorization", bearer);
-    let (mut socket, _) = connect_async(request).await.map_err(socket_error)?;
+    let mut socket = connect(request).await.map_err(socket_error)?;
     let start = json!({
         "header": {"action": "run-task", "task_id": task, "streaming": "duplex"},
         "payload": {"task_group": "audio", "task": "asr", "function": "recognition", "model": MODEL,

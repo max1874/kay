@@ -8,7 +8,7 @@
 use std::{sync::Mutex, time::Duration};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WebviewWindowBuilder};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -42,26 +42,12 @@ impl Hud {
         Hud { app, state: Mutex::new((Mode::Idle, 0)) }
     }
 
-    /// Configures the HUD window once created: click-through via Tauri (adding WS_EX_LAYERED by hand without layered
-    /// attributes leaves a window invisible on Windows), no activation, and out of Alt+Tab.
-    pub fn attach(&self, window: &WebviewWindow) {
-        let _ = window.set_ignore_cursor_events(true);
-        if let Ok(hwnd) = window.hwnd() {
-            unsafe {
-                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let extra = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra as isize);
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
-        }
+    /// Builds the HUD WebView2 in the background so the main window paints first.
+    pub fn warm(&self) {
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            let _ = ensure_window(&app);
+        });
     }
 
     pub fn mode(&self) -> Mode {
@@ -132,13 +118,46 @@ impl Hud {
 
     /// Window calls belong on the thread that owns the window.
     fn on_window(&self, action: impl FnOnce(windows::Win32::Foundation::HWND, &WebviewWindow) + Send + 'static) {
-        let Some(window) = self.app.get_webview_window("hud") else { return };
+        let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
+            let Some(window) = ensure_window(&app) else { return };
             if let Ok(hwnd) = window.hwnd() {
                 action(hwnd, &window);
             }
         });
     }
+}
+
+fn ensure_window(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(window) = app.get_webview_window("hud") {
+        return Some(window);
+    }
+    let config = app.config().app.windows.iter().find(|w| w.label == "hud")?;
+    let window = match WebviewWindowBuilder::from_config(app, config).and_then(|b| b.build()) {
+        Ok(window) => window,
+        Err(e) => {
+            crate::log::error(format!("hud window not created: {e}"));
+            return None;
+        }
+    };
+    let _ = window.set_ignore_cursor_events(true);
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let extra = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra as isize);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+    Some(window)
 }
 
 /// Centered above the taskbar on the screen the pointer is on. Moves the window, never resizes it.

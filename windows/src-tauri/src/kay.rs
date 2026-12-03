@@ -38,6 +38,7 @@ pub struct Kay {
     pub speech: Mutex<Speech>,
     pub correction: Mutex<Key>,
     pub history: Mutex<Vec<Entry>>,
+    pub pending_pane: Mutex<Option<String>>,
     pub state: watch::Sender<State>,
     pub hud: Hud,
     pub media: MediaPause,
@@ -53,6 +54,7 @@ impl Kay {
             speech: Mutex::new(Speech::load()),
             correction: Mutex::new(Key::load(Account::Deepseek)),
             history: Mutex::new(history::load()),
+            pending_pane: Mutex::new(None),
             state: watch::Sender::new(State::Idle),
             media: MediaPause::start(),
             events,
@@ -82,33 +84,39 @@ impl Kay {
         let _ = tokio::time::timeout(limit, state.wait_for(|s| *s == State::Idle)).await;
     }
 
-    /// By date: a recovered dictation is older than the ones after it.
-    pub fn record(&self, entry: Entry) {
+    /// Inserts into in-memory history and notifies the window immediately; returns a snapshot for disk persistence.
+    pub fn insert_history(&self, entry: Entry) -> Vec<Entry> {
         let mut history = self.history.lock().unwrap();
         let at = history.iter().position(|e| e.date < entry.date).unwrap_or(history.len());
         history.insert(at, entry);
         history.truncate(history::LIMIT);
-        history::save(&history);
+        let snapshot = history.clone();
         drop(history);
         let _ = self.app.emit_to("main", "history", ());
+        snapshot
     }
 
     pub fn delete(&self, id: uuid::Uuid) {
         let mut history = self.history.lock().unwrap();
         history.retain(|e| e.id != id);
-        history::save(&history);
+        let snapshot = history.clone();
         drop(history);
-        pending::forget(id);
         let _ = self.app.emit_to("main", "history", ());
+        tauri::async_runtime::spawn_blocking(move || {
+            history::save(&snapshot);
+            pending::forget(id);
+        });
     }
 
     pub fn clear_history(&self) {
         let mut history = self.history.lock().unwrap();
         history.clear();
-        history::save(&history);
         drop(history);
-        pending::forget_all();
         let _ = self.app.emit_to("main", "history", ());
+        tauri::async_runtime::spawn_blocking(|| {
+            history::save(&[]);
+            pending::forget_all();
+        });
     }
 
     /// A quit while dictating (an update, the tray menu) waits for the text to land, at most 60 s.

@@ -223,6 +223,11 @@ pub fn hud_mode(kay: Kayp) -> Mode {
 }
 
 #[tauri::command]
+pub fn take_pending_pane(kay: Kayp) -> Option<String> {
+    kay.pending_pane.lock().unwrap().take()
+}
+
+#[tauri::command]
 pub fn log_frontend_error(message: String) {
     crate::log::error(format!("ui: {message}"));
 }

@@ -13,6 +13,7 @@
 //! terms (asr-lexicon eval/kay/VOCABULARY.md).
 
 use std::{
+    collections::HashMap,
     fs,
     ops::Range,
     path::PathBuf,
@@ -61,6 +62,8 @@ pub struct Match {
 pub struct Vocabulary {
     terms: Vec<Term>,
     forms: Vec<Form>,
+    /// Indices into `forms` grouped by their first unit's character, avoiding O(segments × forms) scans.
+    by_first: HashMap<char, Vec<usize>>,
 }
 
 const DIGIT_WORDS: [&[(char, &str)]; 3] = [
@@ -87,7 +90,11 @@ impl Vocabulary {
             }
         }
         let forms = forms(&terms);
-        Vocabulary { terms, forms }
+        let mut by_first: HashMap<char, Vec<usize>> = HashMap::new();
+        for (idx, form) in forms.iter().enumerate() {
+            by_first.entry(form.units[0].value).or_default().push(idx);
+        }
+        Vocabulary { terms, forms, by_first }
     }
 
     pub fn len(&self) -> usize {
@@ -100,13 +107,20 @@ impl Vocabulary {
         // Where the term itself is said, in any case or spacing.
         let mut said = Vec::new();
         for segment in segments(text) {
-            for form in &self.forms {
-                for (found_match, replaces) in find(form, &segment, text) {
-                    if replaces {
-                        found.push(found_match.clone());
-                    }
-                    if form.kind == Kind::Term {
-                        said.push(found_match);
+            for start in 0..segment.len() {
+                if !segment[start].starts {
+                    continue;
+                }
+                let Some(indices) = self.by_first.get(&segment[start].value) else { continue };
+                for &idx in indices {
+                    let form = &self.forms[idx];
+                    if let Some((found_match, replaces)) = match_at(form, &segment, start, text) {
+                        if replaces {
+                            found.push(found_match.clone());
+                        }
+                        if form.kind == Kind::Term {
+                            said.push(found_match);
+                        }
                     }
                 }
             }
@@ -257,35 +271,30 @@ fn segments(text: &str) -> Vec<Vec<Unit>> {
     segments
 }
 
-/// Every place `form` occurs in `segment` unit for unit, starting and ending on word boundaries, and whether it is
-/// certainly the term.
-fn find(form: &Form, segment: &[Unit], text: &str) -> Vec<(Match, bool)> {
+/// Checks whether `form` matches `segment` starting at word boundary `start`, and whether it is certainly the term.
+fn match_at(form: &Form, segment: &[Unit], start: usize, text: &str) -> Option<(Match, bool)> {
     let p = &form.units;
-    if p.len() > segment.len() {
-        return vec![];
+    let end = start + p.len();
+    if end > segment.len() {
+        return None;
     }
-    let mut found = Vec::new();
-    for start in 0..=segment.len() - p.len() {
-        let end = start + p.len();
-        let span = &segment[start..end];
-        if !span[0].starts || !span[span.len() - 1].ends || !p.iter().zip(span).all(|(a, b)| a.value == b.value) {
-            continue;
+    let span = &segment[start..end];
+    if !span[span.len() - 1].ends || !p.iter().zip(span).all(|(a, b)| a.value == b.value) {
+        return None;
+    }
+    let range = span[0].range.start..span[span.len() - 1].range.end;
+    let heard = &text[range.clone()];
+    let words = span.iter().filter(|u| u.starts).count();
+    let letters = span.iter().filter(|u| u.starts && u.ends && u.value.is_alphabetic()).count();
+    let next_to_chinese = (start > 0 && !segment[start - 1].latin) || (end < segment.len() && !segment[end].latin);
+    let replaces = match form.kind {
+        Kind::Term => {
+            span.iter().all(|u| u.latin && u.starts && u.ends)
+                && words >= 2
+                && !heard.eq_ignore_ascii_case(&form.term)
         }
-        let range = span[0].range.start..span[span.len() - 1].range.end;
-        let heard = &text[range.clone()];
-        let words = span.iter().filter(|u| u.starts).count();
-        let letters = span.iter().filter(|u| u.starts && u.ends && u.value.is_alphabetic()).count();
-        let next_to_chinese = (start > 0 && !segment[start - 1].latin) || (end < segment.len() && !segment[end].latin);
-        let replaces = match form.kind {
-            Kind::Term => {
-                span.iter().all(|u| u.latin && u.starts && u.ends)
-                    && words >= 2
-                    && heard.to_lowercase() != form.term.to_lowercase()
-            }
-            Kind::Reading => letters >= 2 && next_to_chinese,
-            Kind::Alias => heard != form.term,
-        };
-        found.push((Match { range, term: form.term.clone() }, replaces));
-    }
-    found
+        Kind::Reading => letters >= 2 && next_to_chinese,
+        Kind::Alias => heard != form.term,
+    };
+    Some((Match { range, term: form.term.clone() }, replaces))
 }
