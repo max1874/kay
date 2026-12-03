@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 
 // Two pages: the window (index.html) and the dictation HUD (hud.html).
 export default defineConfig({
+  base: './',
   plugins: [svelte()],
   clearScreen: false,
   server: { port: 5173, strictPort: true },

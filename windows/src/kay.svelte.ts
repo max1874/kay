@@ -76,9 +76,17 @@ export async function connect() {
   await Promise.all([refresh(), call<Entry[]>('history').then((h) => (kay.history = h))]);
   chinese = kay.snapshot.chinese;
   document.documentElement.lang = chinese ? 'zh-CN' : 'en';
-  listen('changed', refresh);
-  listen('history', async () => (kay.history = await call<Entry[]>('history')));
-  window.addEventListener('focus', refresh);
+  await Promise.all([
+    listen('changed', () => void refresh().catch(reportError)),
+    listen('history', () => void call<Entry[]>('history').then((h) => (kay.history = h)).catch(reportError)),
+  ]);
+  window.addEventListener('focus', () => void refresh().catch(reportError));
+}
+
+/// Sends an uncaught UI error to Kay's log file so a failure never leaves a silent blank window.
+export function reportError(error: unknown) {
+  const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  void call('log_frontend_error', { message }).catch(() => {});
 }
 
 export const settings = (patch: Partial<Settings>) => call('update_settings', { patch });

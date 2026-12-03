@@ -45,7 +45,7 @@
 
   /// The first trigger as printed on the key: "Alt" with "Right" under it; several keys as their names.
   const keycap = $derived.by(() => {
-    const [mask, name] = s.triggers[0];
+    const [mask, name] = s.triggers[0] ?? [0, ''];
     const parts = name.split(' ');
     return (mask & (mask - 1)) === 0 && parts.length === 2 ? { key: parts[1], side: parts[0] } : { key: name, side: '' };
   });
@@ -94,7 +94,7 @@
   {#if !searching}
     <header class="status">
       <div class="keycap" class:active={s.ready} class:recording={s.state === 'recording'}>
-        <span class="key">{keycap.key}</span>
+        <span class="key" class:long={keycap.key.length > 5}>{keycap.key}</span>
         {#if keycap.side}<span class="side">{keycap.side}</span>{/if}
       </div>
       <div class="lines">

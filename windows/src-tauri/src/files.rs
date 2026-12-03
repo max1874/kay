@@ -3,14 +3,21 @@
 
 use std::{env, path::PathBuf};
 
-fn under(variable: &str) -> PathBuf {
-    PathBuf::from(env::var_os(variable).unwrap_or_default()).join("Kay")
+fn under(variable: &str, fallback: &[&str]) -> PathBuf {
+    let base = env::var_os(variable).map(PathBuf::from).unwrap_or_else(|| {
+        let mut path = env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+        for part in fallback {
+            path.push(part);
+        }
+        path
+    });
+    base.join("Kay")
 }
 
 pub fn data() -> PathBuf {
-    under("APPDATA")
+    under("APPDATA", &["AppData", "Roaming"])
 }
 
 pub fn logs() -> PathBuf {
-    under("LOCALAPPDATA").join("Logs")
+    under("LOCALAPPDATA", &["AppData", "Local"]).join("Logs")
 }

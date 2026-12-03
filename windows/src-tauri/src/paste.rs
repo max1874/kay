@@ -12,7 +12,7 @@ use std::{
 };
 
 use windows::{
-    core::{w, PCWSTR},
+    core::w,
     Win32::{
         Foundation::{GlobalFree, HANDLE, HGLOBAL},
         System::{
@@ -73,7 +73,11 @@ pub fn insert(text: &str, in_history: bool) -> bool {
             thread::sleep(RESTORE_AFTER);
             // Copied something else meanwhile: that stays.
             if sequence() == ours {
-                restore.extend(skip_history());
+                for (format, data) in skip_history() {
+                    if !restore.iter().any(|(existing, _)| *existing == format) {
+                        restore.push((format, data));
+                    }
+                }
                 write(&restore);
             }
         });
@@ -158,13 +162,18 @@ unsafe fn set(format: u32, data: &[u8]) -> bool {
 /// clipboard managers read.
 fn skip_history() -> Items {
     let zero = 0u32.to_le_bytes().to_vec();
-    let marker = |name: PCWSTR, data: Vec<u8>| (unsafe { RegisterClipboardFormatW(name) }, data);
-    vec![
-        marker(w!("ExcludeClipboardContentFromMonitorProcessing"), zero.clone()),
-        marker(w!("CanIncludeInClipboardHistory"), zero.clone()),
-        marker(w!("CanUploadToCloudClipboard"), zero.clone()),
-        marker(w!("Clipboard Viewer Ignore"), zero),
+    [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+        w!("Clipboard Viewer Ignore"),
     ]
+    .into_iter()
+    .filter_map(|name| {
+        let format = unsafe { RegisterClipboardFormatW(name) };
+        (format != 0).then(|| (format, zero.clone()))
+    })
+    .collect()
 }
 
 /// The clipboard, open until dropped. Another app may have it open for a moment, so opening is tried for 200 ms.
