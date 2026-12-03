@@ -20,7 +20,7 @@ use windows::Win32::{
         Input::KeyboardAndMouse::*,
         WindowsAndMessaging::{
             CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT,
-            LLKHF_EXTENDED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+            LLKHF_EXTENDED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         },
     },
 };
@@ -164,7 +164,11 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Hook>> {
 unsafe extern "system" fn callback(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let key = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let down = match wparam.0 as u32 {
+            WM_KEYDOWN | WM_SYSKEYDOWN => true,
+            WM_KEYUP | WM_SYSKEYUP => false,
+            _ => return CallNextHookEx(None, code, wparam, lparam),
+        };
         let release = key.dwExtraInfo != INJECTED && lock().as_mut().is_some_and(|hook| hook.handle(key, down));
         if release {
             // Swallowed and sent again behind the mask key, so the two arrive in that order.
@@ -202,6 +206,9 @@ impl Hook {
             }
             return false;
         };
+        if down {
+            self.reconcile_down();
+        }
         let before = self.down;
         let now = if down { Trigger(before.0 | modifier.0) } else { Trigger(before.0 & !modifier.0) };
         // Held keys repeat their key-down.
@@ -246,6 +253,30 @@ impl Hook {
     fn interrupt(&mut self) {
         if self.held.take().is_some() {
             (self.send)(KeyEvent::Interrupt);
+        }
+    }
+
+    /// Clears modifier bits whose key-up never reached the hook (Win+L lock screen, Ctrl+Alt+Del, UAC).
+    fn reconcile_down(&mut self) {
+        if self.down.is_empty() || self.held.is_some() {
+            return;
+        }
+        const CHECK: [(VIRTUAL_KEY, Option<VIRTUAL_KEY>); 8] = [
+            (VK_LCONTROL, Some(VK_CONTROL)),
+            (VK_RCONTROL, Some(VK_CONTROL)),
+            (VK_LMENU, Some(VK_MENU)),
+            (VK_RMENU, Some(VK_MENU)),
+            (VK_LSHIFT, Some(VK_SHIFT)),
+            (VK_RSHIFT, Some(VK_SHIFT)),
+            (VK_LWIN, None),
+            (VK_RWIN, None),
+        ];
+        let is_down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(vk.0 as i32) < 0 };
+        for (i, &(specific, generic)) in CHECK.iter().enumerate() {
+            let bit = 1u8 << i;
+            if self.down.0 & bit != 0 && !is_down(specific) && !generic.is_some_and(is_down) {
+                self.down.0 &= !bit;
+            }
         }
     }
 }

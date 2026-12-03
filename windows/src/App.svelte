@@ -1,11 +1,12 @@
 <script lang="ts">
   // The window: a sidebar with your dictations and Kay's settings, and the chosen pane beside it, as on the Mac.
   import { listen } from '@tauri-apps/api/event';
+  import { onMount } from 'svelte';
   import Correction from './Correction.svelte';
   import Dictations from './Dictations.svelte';
   import General from './General.svelte';
   import Icon, { type IconName } from './Icon.svelte';
-  import { t, type Pane } from './kay.svelte';
+  import { reportError, t, type Pane } from './kay.svelte';
   import Speech from './Speech.svelte';
 
   const panes: { id: Pane; title: string; icon: IconName; tint: string }[] = [
@@ -15,7 +16,10 @@
     { id: 'correction', title: 'Correction', icon: 'correction', tint: '#1b9aaa' },
   ];
 
-  let pane = $state<Pane>((localStorage.getItem('pane') as Pane | null) ?? 'dictations');
+  const validPane = (value: string | null, fallback: Pane): Pane =>
+    panes.some((p) => p.id === value) ? (value as Pane) : fallback;
+
+  let pane = $state<Pane>(validPane(localStorage.getItem('pane'), 'dictations'));
   /// Counts the tray's Check for Updates…, which General answers.
   let updateRequests = $state(0);
 
@@ -26,13 +30,17 @@
     if (next !== 'dictations') localStorage.setItem('settingsPane', next);
   }
 
-  listen<string>('pane', ({ payload }) => {
-    if (payload === 'updates') {
-      go('general');
-      updateRequests++;
-    } else {
-      go((localStorage.getItem('settingsPane') as Pane | null) ?? 'general');
-    }
+  onMount(() => {
+    const stop = listen<string>('pane', ({ payload }) => {
+      if (payload === 'updates') {
+        go('general');
+        updateRequests++;
+      } else {
+        go(validPane(localStorage.getItem('settingsPane'), 'general'));
+      }
+    });
+    stop.catch(reportError);
+    return () => void stop.then((unlisten) => unlisten()).catch(() => {});
   });
 </script>
 

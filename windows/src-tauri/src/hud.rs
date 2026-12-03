@@ -10,9 +10,8 @@ use std::{sync::Mutex, time::Duration};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT,
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -31,23 +30,38 @@ pub struct Hud {
     state: Mutex<(Mode, u64)>,
 }
 
+/// Logical window size from `tauri.conf.json`, used with the target monitor's scale factor for cross-DPI placement.
+const WIDTH: f64 = 560.0;
+const HEIGHT: f64 = 120.0;
 /// How far the capsule's window sits above the taskbar, in logical pixels: the Mac's 56 pt to the capsule,
 /// less the 12 pt of shadow under it.
 const ABOVE_TASKBAR: f64 = 44.0;
 
 impl Hud {
     pub fn new(app: AppHandle) -> Hud {
-        if let Some(window) = app.get_webview_window("hud") {
-            // No activation, clicks fall through, not in Alt+Tab.
-            if let Ok(hwnd) = window.hwnd() {
-                unsafe {
-                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let extra = WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0;
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra as isize);
-                }
+        Hud { app, state: Mutex::new((Mode::Idle, 0)) }
+    }
+
+    /// Configures the HUD window once created: click-through via Tauri (adding WS_EX_LAYERED by hand without layered
+    /// attributes leaves a window invisible on Windows), no activation, and out of Alt+Tab.
+    pub fn attach(&self, window: &WebviewWindow) {
+        let _ = window.set_ignore_cursor_events(true);
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let extra = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | extra as isize);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
         }
-        Hud { app, state: Mutex::new((Mode::Idle, 0)) }
     }
 
     pub fn mode(&self) -> Mode {
@@ -78,8 +92,8 @@ impl Hud {
         let generation = self.set(Mode::Idle);
         // After the page's fade: a dictation that began meanwhile has already brought it back.
         self.later(Duration::from_millis(200), generation, |hud| {
-            hud.on_window(|hwnd, _| unsafe {
-                let _ = ShowWindow(hwnd, SW_HIDE);
+            hud.on_window(|_, window| {
+                let _ = window.hide();
             })
         });
     }
@@ -96,7 +110,9 @@ impl Hud {
         let generation = self.set(mode);
         self.on_window(|hwnd, window| unsafe {
             place(window);
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // `window.show()` keeps WebView2's controller visible; `focusable: false` and `WS_EX_NOACTIVATE` keep it
+            // from stealing focus.
+            let _ = window.show();
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         });
         generation
@@ -127,13 +143,17 @@ impl Hud {
 
 /// Centered above the taskbar on the screen the pointer is on. Moves the window, never resizes it.
 fn place(window: &WebviewWindow) {
-    let Ok(cursor) = window.cursor_position() else { return };
-    let Ok(Some(monitor)) = window.monitor_from_point(cursor.x, cursor.y) else { return };
-    let Ok(size) = window.outer_size() else { return };
+    let monitor = window
+        .cursor_position()
+        .ok()
+        .and_then(|cursor| window.monitor_from_point(cursor.x, cursor.y).ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else { return };
+    let scale = monitor.scale_factor();
+    let width = (WIDTH * scale).round() as i32;
+    let height = (HEIGHT * scale).round() as i32;
     let area = monitor.work_area();
-    let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
-    let y = area.position.y + area.size.height as i32
-        - size.height as i32
-        - (ABOVE_TASKBAR * monitor.scale_factor()).round() as i32;
+    let x = area.position.x + (area.size.width as i32 - width) / 2;
+    let y = area.position.y + area.size.height as i32 - height - (ABOVE_TASKBAR * scale).round() as i32;
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }

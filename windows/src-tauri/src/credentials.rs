@@ -33,8 +33,12 @@ pub fn get(account: Account) -> Option<String> {
     unsafe {
         CredReadW(&target, CRED_TYPE_GENERIC, None, &mut credential).ok()?;
         let c = &*credential;
-        let blob = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
-        let value = String::from_utf8(blob.to_vec()).ok();
+        let value = if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+            None
+        } else {
+            let blob = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
+            String::from_utf8(blob.to_vec()).ok()
+        };
         CredFree(credential as *const _);
         value.filter(|v| !v.is_empty())
     }

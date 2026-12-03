@@ -223,6 +223,11 @@ pub fn hud_mode(kay: Kayp) -> Mode {
 }
 
 #[tauri::command]
+pub fn log_frontend_error(message: String) {
+    crate::log::error(format!("ui: {message}"));
+}
+
+#[tauri::command]
 pub fn quit(kay: Kayp) {
     kay.quit();
 }

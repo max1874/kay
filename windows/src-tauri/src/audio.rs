@@ -86,7 +86,11 @@ pub fn microphone_allowed() -> bool {
     let denied = |root, path: &str| {
         RegKey::predef(root).open_subkey(path).and_then(|k| k.get_value::<String, _>("Value")).is_ok_and(|v| v == "Deny")
     };
-    !(denied(HKEY_LOCAL_MACHINE, STORE) || denied(HKEY_CURRENT_USER, STORE) || denied(HKEY_CURRENT_USER, &format!(r"{STORE}\NonPackaged")))
+    let non_packaged = format!(r"{STORE}\NonPackaged");
+    !(denied(HKEY_LOCAL_MACHINE, STORE)
+        || denied(HKEY_LOCAL_MACHINE, &non_packaged)
+        || denied(HKEY_CURRENT_USER, STORE)
+        || denied(HKEY_CURRENT_USER, &non_packaged))
 }
 
 /// A headset's microphone, Bluetooth ones especially, may first have to switch profiles: it gets longer to start.
@@ -234,8 +238,9 @@ impl Stream {
             | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         // A 200 ms buffer, in 100 ns units.
         client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &format, None).map_err(failed)?;
+        let capture: IAudioCaptureClient = client.GetService().map_err(failed)?;
         let event = CreateEventW(None, false, false, None).map_err(failed)?;
-        let stream = Stream { capture: client.GetService().map_err(failed)?, client, event };
+        let stream = Stream { capture, client, event };
         stream.client.SetEventHandle(event).map_err(failed)?;
         stream.client.Start().map_err(failed)?;
         Ok(stream)
@@ -243,7 +248,7 @@ impl Stream {
 
     /// Hands every packet waiting to `take`, silence as zeros.
     unsafe fn drain(&self, mut take: impl FnMut(&[i16])) {
-        while self.capture.GetNextPacketSize().unwrap_or(0) > 0 {
+        while matches!(self.capture.GetNextPacketSize(), Ok(size) if size > 0) {
             let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
             if self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None).is_err() {
                 return;

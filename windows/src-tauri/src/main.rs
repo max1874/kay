@@ -30,7 +30,7 @@ mod vocabulary;
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder, WindowEvent};
 
 /// Passed when Windows starts Kay at login: it starts in the background, whatever the window setting says.
 const BACKGROUND: &str = "--background";
@@ -65,12 +65,10 @@ fn main() {
             commands::reveal,
             commands::check_for_updates,
             commands::hud_mode,
+            commands::log_frontend_error,
             commands::quit,
         ])
-        .setup(|app| {
-            start(app.handle());
-            Ok(())
-        })
+        .setup(|app| start(app.handle()).map_err(Into::into))
         .on_window_event(|window, event| {
             // Dictation lives on the key, not the window: closing it keeps Kay running.
             if let (WindowEvent::CloseRequested { api, .. }, "main") = (event, window.label()) {
@@ -82,12 +80,21 @@ fn main() {
         .expect("Kay runs");
 }
 
-fn start(app: &AppHandle) {
+fn start(app: &AppHandle) -> tauri::Result<()> {
     log::notice(format!("Kay {} started", app.package_info().version));
     let (events, receiver) = tokio::sync::mpsc::unbounded_channel();
     let kay = Arc::new(kay::Kay::new(app.clone(), events.clone()));
     app.manage(kay.clone());
     let settings = kay.settings.lock().unwrap().clone();
+
+    // Build windows only after `Kay` is managed: on Windows, creating a second WebView2 pumps the message loop
+    // while the first page is already loading and invoking `snapshot` / `history`.
+    for config in &app.config().app.windows {
+        let window = WebviewWindowBuilder::from_config(app, config)?.build()?;
+        if config.label == "hud" {
+            kay.hud.attach(&window);
+        }
+    }
 
     if let Err(e) = tray::create(app, settings.tray_icon) {
         log::error(format!("tray icon not created: {e}"));
@@ -109,4 +116,5 @@ fn start(app: &AppHandle) {
     if settings.window_at_launch && !std::env::args().any(|a| a == BACKGROUND) {
         tray::show_window(app, None);
     }
+    Ok(())
 }
