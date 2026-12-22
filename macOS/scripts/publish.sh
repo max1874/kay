@@ -68,21 +68,26 @@ require_unpublished() {
   fi
 }
 
+# Signs with the exported key from 1Password, fed to sign_update on stdin, not the login keychain copy: that one
+# puts up a password dialog in the middle of every release (sign_update is a fresh binary each time SwiftPM
+# re-resolves, so "Always Allow" doesn't stick). The signing runs inside open-agent-keys, which shows a secret
+# as *** in anything it prints, so the key cannot be read from its output.
+sign() {
+  "$HOME/.local/bin/open-agent-keys" run K=SPARKLE_KAY -- sh -c 'printf %s "$K" | "$1" -f - "$2"' sh "$1" "$2"
+}
+
 release() {
   # Preflight, before the minutes of notarization rather than after.
   require_main
   command -v asc >/dev/null || die "asc not on PATH (apple-developer repo)"
   command -v gh >/dev/null || die "gh not on PATH"
   require_unpublished
-  # The exported key from 1Password, fed to sign_update on stdin, not the login keychain copy: that one puts
-  # up a password dialog in the middle of every release (sign_update is a fresh binary each time SwiftPM
-  # re-resolves, so "Always Allow" doesn't stick).
-  local sparkle_key
-  sparkle_key="$("$HOME/.local/bin/open-agent-keys" run K=SPARKLE_KAY -- printenv K)" || die "could not read SPARKLE_KAY with open-agent-keys"
   local sign_update
   sign_update="$(find .build/artifacts -maxdepth 6 -type f -name sign_update -path '*/bin/sign_update' \
     -not -path '*old_dsa*' 2>/dev/null | head -1)"
   [ -n "$sign_update" ] || die "sign_update not found; run swift package resolve"
+  # A trial signature: a key that cannot sign should stop the release here, not after the notarization.
+  sign "$sign_update" Package.swift >/dev/null || die "could not sign with SPARKLE_KAY from open-agent-keys"
 
   echo "==> releasing Kay $VERSION (build $BUILD)"
   if [ -n "$DRY_RUN" ]; then
@@ -105,7 +110,7 @@ release() {
   xcrun stapler validate build/Kay.app
   # Prints the two attributes the appcast item needs: sparkle:edSignature="…" length="…"
   local signed signature length
-  signed="$(printf '%s' "$sparkle_key" | "$sign_update" -f - "$ZIP")"
+  signed="$(sign "$sign_update" "$ZIP")" || die "sign_update failed: $signed"
   signature="$(printf '%s' "$signed" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
   length="$(printf '%s' "$signed" | sed -n 's/.*length="\([^"]*\)".*/\1/p')"
   [ -n "$signature" ] && [ -n "$length" ] || die "could not read sign_update output"
