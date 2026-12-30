@@ -4,9 +4,9 @@ import SwiftUI
 /// The glass capsule above the Dock while you dictate. It never takes focus or clicks: the text is
 /// about to land in whatever app you are typing in, and that app has to stay frontmost.
 ///
-/// The look is Max's pick: 1.11–1.14 replaced it with a dark pill of bars alone (no dot, no clock, no
-/// spinner), and after trying it at two sizes he asked for this capsule back (1.15.0, 2026-10-18). Back in
-/// it, he took out the red dot and the clock (1.15.1): listening is the bars alone.
+/// Rejected: a dark pill of bars alone (no dot, no clock, no spinner). 1.11–1.14 shipped it, at two sizes,
+/// and this capsule came back in 1.15.0 (2026-10-18). Its red dot and clock went in 1.15.1: listening is the
+/// bars alone.
 ///
 /// Failure class, read before changing anything here: resizing this panel while its SwiftUI content is
 /// changing makes AppKit's Update Constraints pass loop — the hosting view's frame moves, SwiftUI asks for

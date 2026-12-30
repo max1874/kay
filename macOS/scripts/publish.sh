@@ -2,9 +2,9 @@
 # Cuts a release: notarize, sign the Sparkle zip, publish it as a GitHub release, add it to appcast.xml (which
 # every installed copy polls), then install it on this Mac.
 #
-# One step, no waiting period (Max, 2026-10-07): Max is the first to run each release, and a problem he hits
+# One step, no waiting period: Max is the first to run each release, and a problem he hits
 # comes straight back as a fix. For a day before that, releases went through a stage/promote gate that waited
-# for 3 dictations over 10 minutes on this Mac; Max found it too rigid for an app he is the first user of.
+# for 3 dictations over 10 minutes on this Mac; it was too rigid for an app whose maintainer is its first user.
 #
 # Signing, notarization, the disk image and its audit are `asc notarize kay` (apple-developer repo), which
 # leaves build/Kay-<version>.dmg (+ .sha256) and a notarized, stapled build/Kay.app. Sparkle gets a zip of

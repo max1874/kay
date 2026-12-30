@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// What the main window shows beside its sidebar: your dictations, or one pane of Kay's settings. Settings has
-/// no window of its own (Max, 2026-10-31: one window instead of two side by side).
+/// no window of its own (one window instead of two side by side).
 enum Pane: String, Identifiable {
     case dictations, general, speech, correction
 
@@ -129,7 +129,7 @@ private struct GeneralSettings: View {
             }
 
             // Also in the main window, under the status line, for switching on the spot; Settings is where
-            // Max looks for it (2026-10-08), so it lives in both, on the same stored choice.
+            // people look for it, so it lives in both, on the same stored choice.
             Section {
                 Picker("Microphone", selection: $microphoneUID) {
                     Text(defaultMicrophone.map { String(localized: "System Default (\($0))") } ?? String(localized: "System Default"))
@@ -317,7 +317,7 @@ private struct PermissionRow: View {
 // MARK: - Speech Service
 
 /// Which service Kay dictates with, picked from a menu so the pane stays the same size however many there
-/// are (Max, 2026-10-11: "what if there are 20"). Services with a key come first; picking one switches on
+/// are, even twenty. Services with a key come first; picking one switches on
 /// the spot, after a test if it hasn't passed one since launch. Picking one without a key shows its key form,
 /// and it becomes the one dictation uses once its key passes the test; until then dictation stays where it
 /// was, and the pane says so.

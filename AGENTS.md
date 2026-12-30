@@ -10,7 +10,7 @@ Read this variable from the product, never from a proxy: a `history.json` entry 
 
 On Windows (`windows/`, since 2026-11-27) the same path is hold Right Alt, speak, release: the text lands at the cursor and a record is appended to `%APPDATA%\Kay\history.json`; `%LOCALAPPDATA%\Kay\Logs\kay.log` records each dictation and failure. The keyboard hook, WASAPI capture, the speech session, clipboard paste and the HUD window are core-path. Max has no Windows machine: no Windows build has been run, so every Windows change is "changed, unverified" until a dictation on a real Windows PC is in that `history.json`. The CI build compiles it and nothing more.
 
-## Release policy (Max's decision, 2026-10-07)
+## Release policy (decided 2026-10-07)
 
 `make release` notarizes, publishes the GitHub release and `appcast.xml`, and installs the build here. There is no waiting gate and no minimum-dictation rule before installed copies are offered a version: Max is the first user of every release and will report a broken one. In exchange, after every install read the passive signals above before any success claim and before stacking another release on top; say "changed, unverified" until a post-install dictation is in `history.json`. `macOS/scripts/publish.sh --dry-run` checks the preconditions without spending a notarization.
 

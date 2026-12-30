@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                queue: .main) { _ in
             DispatchQueue.main.async { AppModel.hideDockIconIfWindowless() }
         }
-        // Max pressed ⌘, and the main window went to the Dock (2026-10-08); nothing recorded why. With the
+        // A press of ⌘, sent the main window to the Dock (2026-10-08); nothing recorded why. With the
         // event that was being handled, the next one says.
         NotificationCenter.default.addObserver(forName: NSWindow.didMiniaturizeNotification, object: nil,
                                                queue: .main) { note in
