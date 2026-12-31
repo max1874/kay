@@ -7,6 +7,18 @@
 		<language>en</language>
 		<!-- items -->
 		<item>
+			<title>1.18.2</title>
+			<pubDate>Thu, 31 Dec 2026 09:35:18 +0000</pubDate>
+			<sparkle:version>45</sparkle:version>
+			<sparkle:shortVersionString>1.18.2</sparkle:shortVersionString>
+			<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+			<description><![CDATA[- New app icon.
+- The original recording of a dictation is kept until its replay copy is saved, so a failed save no longer loses the audio.
+
+Kay 1.18.2 (build 45)]]></description>
+			<enclosure url="https://github.com/max1874/kay/releases/download/v1.18.2/Kay-1.18.2.zip" length="2750173" type="application/octet-stream" sparkle:edSignature="jcI/Mzhmkb2LJ07fzL8nZlOgFL9m6KeA550S+kuce4oj9PhfKZCSBPuSnqR2DsKlGyuXozz+Qt+IWecWQ2g+DQ=="/>
+		</item>
+		<item>
 			<title>1.18.1</title>
 			<pubDate>Sat, 31 Oct 2026 04:25:38 +0000</pubDate>
 			<sparkle:version>44</sparkle:version>
