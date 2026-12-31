@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#25262e"/>
+      <stop offset="100%" stop-color="#15161c"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="512" cy="512" r="448.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff3c7"/>
+      <stop offset="30%" stop-color="#ff944f"/>
+      <stop offset="65%" stop-color="#e34d5a"/>
+      <stop offset="92%" stop-color="#523347"/>
+      <stop offset="100%" stop-color="#2e2432"/>
+    </radialGradient>
+    <filter id="behindBlur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="44"/>
+    </filter>
+    <mask id="grilleMask">
+      <rect width="1024" height="1024" fill="black"/>
+      <circle cx="240" cy="240" r="40" fill="white"/><circle cx="376" cy="240" r="44" fill="white"/><circle cx="512" cy="240" r="46" fill="white"/><circle cx="648" cy="240" r="44" fill="white"/><circle cx="784" cy="240" r="40" fill="white"/>
+      <circle cx="240" cy="376" r="44" fill="white"/><circle cx="376" cy="376" r="48" fill="white"/><circle cx="512" cy="376" r="50" fill="white"/><circle cx="648" cy="376" r="48" fill="white"/><circle cx="784" cy="376" r="44" fill="white"/>
+      <circle cx="240" cy="512" r="46" fill="white"/><circle cx="376" cy="512" r="50" fill="white"/><circle cx="512" cy="512" r="54" fill="white"/><circle cx="648" cy="512" r="50" fill="white"/><circle cx="784" cy="512" r="46" fill="white"/>
+      <circle cx="240" cy="648" r="44" fill="white"/><circle cx="376" cy="648" r="48" fill="white"/><circle cx="512" cy="648" r="50" fill="white"/><circle cx="648" cy="648" r="48" fill="white"/><circle cx="784" cy="648" r="44" fill="white"/>
+      <circle cx="240" cy="784" r="40" fill="white"/><circle cx="376" cy="784" r="44" fill="white"/><circle cx="512" cy="784" r="46" fill="white"/><circle cx="648" cy="784" r="44" fill="white"/><circle cx="784" cy="784" r="40" fill="white"/>
+    </mask>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <circle cx="512" cy="512" r="340" fill="#ff7348" fill-opacity="0.18" filter="url(#behindBlur)"/>
+
+  <!-- Dark recessed wells -->
+  <g fill="#0e0f14">
+    <circle cx="240" cy="240" r="40"/><circle cx="376" cy="240" r="44"/><circle cx="512" cy="240" r="46"/><circle cx="648" cy="240" r="44"/><circle cx="784" cy="240" r="40"/>
+    <circle cx="240" cy="376" r="44"/><circle cx="376" cy="376" r="48"/><circle cx="512" cy="376" r="50"/><circle cx="648" cy="376" r="48"/><circle cx="784" cy="376" r="44"/>
+    <circle cx="240" cy="512" r="46"/><circle cx="376" cy="512" r="50"/><circle cx="512" cy="512" r="54"/><circle cx="648" cy="512" r="50"/><circle cx="784" cy="512" r="46"/>
+    <circle cx="240" cy="648" r="44"/><circle cx="376" cy="648" r="48"/><circle cx="512" cy="648" r="50"/><circle cx="648" cy="648" r="48"/><circle cx="784" cy="648" r="44"/>
+    <circle cx="240" cy="784" r="40"/><circle cx="376" cy="784" r="44"/><circle cx="512" cy="784" r="46"/><circle cx="648" cy="784" r="44"/><circle cx="784" cy="784" r="40"/>
+  </g>
+
+  <!-- Glowing warm core reaching softly even into the outer architectural grille -->
+  <g mask="url(#grilleMask)">
+    <rect width="1024" height="1024" fill="url(#coreGlow)"/>
+  </g>
+
+  <!-- Subtle machined chamfer highlights on every aperture -->
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3.5">
+    <circle cx="240" cy="242" r="40"/><circle cx="376" cy="242" r="44"/><circle cx="512" cy="242" r="46"/><circle cx="648" cy="242" r="44"/><circle cx="784" cy="242" r="40"/>
+    <circle cx="240" cy="378" r="44"/><circle cx="376" cy="378" r="48"/><circle cx="512" cy="378" r="50"/><circle cx="648" cy="378" r="48"/><circle cx="784" cy="378" r="44"/>
+    <circle cx="240" cy="514" r="46"/><circle cx="376" cy="514" r="50"/><circle cx="512" cy="514" r="54"/><circle cx="648" cy="514" r="50"/><circle cx="784" cy="514" r="46"/>
+    <circle cx="240" cy="650" r="44"/><circle cx="376" cy="650" r="48"/><circle cx="512" cy="650" r="50"/><circle cx="648" cy="650" r="48"/><circle cx="784" cy="650" r="44"/>
+    <circle cx="240" cy="786" r="40"/><circle cx="376" cy="786" r="44"/><circle cx="512" cy="786" r="46"/><circle cx="648" cy="786" r="44"/><circle cx="784" cy="786" r="40"/>
+  </g>
+</svg>

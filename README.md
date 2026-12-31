@@ -171,7 +171,7 @@ keyboard such as Doubao's own, that was not worth it. Kept for reference; build 
 
 ```sh
 make app      # build/Kay.app — signed with your Developer ID if you have one, ad hoc otherwise
-make icon     # regenerate macOS/Resources/AppIcon.icns
+make icon     # remake the Mac and Windows icons from the iPhone one (drawing: macOS/Resources/AppIcon.svg)
 make strings  # regenerate the .lproj tables from macOS/scripts/localize.py (English, Simplified Chinese)
 ```
 

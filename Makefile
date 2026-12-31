@@ -14,7 +14,7 @@ release:
 install:
 	@macOS/scripts/install-release.sh
 
-# Re-render macOS/Resources/AppIcon.icns from macOS/scripts/make-icon.swift.
+# Remake the Mac and Windows icons; macOS/scripts/make-icon.swift says where the drawing is.
 icon:
 	@swift macOS/scripts/make-icon.swift .
 
